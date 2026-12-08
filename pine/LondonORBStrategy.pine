@@ -1,0 +1,199 @@
+//@version=6
+strategy("London ORB Strategy (AUDUSD M5)", overlay=true,
+     initial_capital=10000, default_qty_type=strategy.percent_of_equity, default_qty_value=100,
+     commission_type=strategy.commission.cash_per_contract, commission_value=0,
+     slippage=0, pyramiding=0, process_orders_on_close=false,
+     calc_on_every_tick=false, margin_long=3.33, margin_short=3.33,
+     max_lines_count=500, max_labels_count=500)
+// margin_long and margin_short are percent of position value. 3.33 is about 30:1
+// (100 / 3.33), a retail FX margin for major pairs. The default 100 leaves the
+// risk-percent quantity (tens of thousands of AUD units) unfilled on a 10k account.
+
+// London opening-range breakout.
+// Pine runs at the bar close, so the stop orders are submitted on the last
+// opening-range bar (its close is or_end) and are active from that time.
+// The time-exit market order is submitted on the bar before time_exit so it
+// fills at the open of the first bar at or after time_exit.
+// 1R is the opening-range size, measured from the range edge, not from a gap fill.
+
+gSession = "Session"
+gRange = "Range filter"
+gTrade = "Trade"
+gAlerts = "Alerts"
+gVisuals = "Visuals"
+
+symbol = input.string("AUDUSD", "symbol", group=gSession)
+tf_label = input.string("M5", "timeframe", group=gSession)
+pip_size = input.float(0.0001, "pip_size", minval=0.00000001, group=gSession)
+session_tz = input.string("Europe/London", "session_tz", group=gSession)
+or_start = input.string("08:00", "or_start", group=gSession)
+or_end = input.string("08:30", "or_end", group=gSession)
+trade_window_end = input.string("12:00", "trade_window_end", group=gSession)
+time_exit = input.string("16:30", "time_exit", group=gSession)
+
+atr_period = input.int(14, "atr_period", minval=1, group=gRange)
+min_range_atr = input.float(0.5, "min_range_atr", minval=0.0, group=gRange)
+max_range_atr = input.float(3.0, "max_range_atr", minval=0.0, group=gRange)
+
+rr = input.float(1.5, "rr", minval=0.01, group=gTrade)
+allow_long = input.bool(true, "allow_long", group=gTrade)
+allow_short = input.bool(true, "allow_short", group=gTrade)
+risk_percent = input.float(0.5, "risk_percent", minval=0.01, maxval=5.0, group=gTrade)
+
+alert_name = input.string("London ORB Strategy", "alert name", group=gAlerts)
+
+show_lines = input.bool(true, "Show opening-range lines", group=gVisuals)
+show_bg = input.bool(true, "Show opening-range background", group=gVisuals)
+or_days = input.int(20, "Opening-range days to draw", minval=1, maxval=100, group=gVisuals)
+
+if session_tz != "Europe/London"
+    runtime.error("session_tz must be Europe/London. This script converts time with that timezone.")
+
+f_hhmm(string hhmm) =>
+    int colon = str.pos(hhmm, ":")
+    int hh = int(str.tonumber(str.substring(hhmm, 0, colon)))
+    int mm = int(str.tonumber(str.substring(hhmm, colon + 1)))
+    hh * 60 + mm
+
+int orStartMin = f_hhmm(or_start)
+int orEndMin = f_hhmm(or_end)
+int tradeEndMin = f_hhmm(trade_window_end)
+int timeExitMin = f_hhmm(time_exit)
+int barMinutes = 5
+int expectedBars = int((orEndMin - orStartMin) / barMinutes)
+string tfCode = tf_label == "M5" ? "5" : tf_label
+string pxFormat = pip_size < 0.001 ? "0.00000" : "0.00"
+
+int hourLondon = hour(time, "Europe/London")
+int minuteLondon = minute(time, "Europe/London")
+int mins = hourLondon * 60 + minuteLondon
+int yr = year(time, "Europe/London")
+int mo = month(time, "Europe/London")
+int dom = dayofmonth(time, "Europe/London")
+string londonDay = str.tostring(yr) + "-" + (mo < 10 ? "0" : "") + str.tostring(mo) + "-" + (dom < 10 ? "0" : "") + str.tostring(dom)
+
+var int prevYr = na
+var int prevMo = na
+var int prevDom = na
+bool newDay = na(prevYr) or yr != prevYr or mo != prevMo or dom != prevDom
+
+var float orHigh = na
+var float orLow = na
+var int orCount = 0
+var float atrAtEnd = na
+var bool placed = false
+var bool done = false
+var bool sawTrade = false
+var int knownClosed = 0
+var line dayHiLine = na
+var line dayLoLine = na
+var array<line> orLines = array.new<line>()
+
+float atrValue = ta.atr(atr_period)
+
+if newDay
+    orHigh := na
+    orLow := na
+    orCount := 0
+    atrAtEnd := na
+    placed := false
+    done := false
+    sawTrade := strategy.position_size != 0
+    dayHiLine := na
+    dayLoLine := na
+    if strategy.position_size != 0
+        string carryMsg = "{\"script\":\"" + alert_name + "\",\"event\":\"exit\",\"ticker\":\"" + symbol + "\",\"tf\":\"" + tfCode + "\",\"side\":\"" + (strategy.position_size > 0 ? "BUY" : "SELL") + "\",\"price\":" + str.tostring(open, pxFormat) + ",\"reason\":\"time_exit\",\"london_day\":\"" + londonDay + "\"}"
+        strategy.close_all(comment="time_exit", alert_message=carryMsg)
+
+bool inOr = mins >= orStartMin and mins < orEndMin
+bool lastOrSlot = inOr and mins + barMinutes >= orEndMin
+
+if inOr
+    orHigh := na(orHigh) ? high : math.max(orHigh, high)
+    orLow := na(orLow) ? low : math.min(orLow, low)
+    orCount += 1
+    atrAtEnd := atrValue
+
+bool complete = orCount == expectedBars and not na(orHigh) and not na(orLow)
+float orSize = complete ? orHigh - orLow : na
+bool sizeOk = complete and not na(atrAtEnd) and orSize > 0 and orSize >= min_range_atr * atrAtEnd and orSize <= max_range_atr * atrAtEnd
+
+f_entry(string sideName, float price, float sl, float tp) =>
+    "{\"script\":\"" + alert_name + "\",\"event\":\"entry\",\"ticker\":\"" + symbol + "\",\"tf\":\"" + tfCode + "\",\"side\":\"" + sideName + "\",\"price\":" + str.tostring(price, pxFormat) + ",\"sl\":" + str.tostring(sl, pxFormat) + ",\"tp\":" + str.tostring(tp, pxFormat) + ",\"london_day\":\"" + londonDay + "\"}"
+
+f_exit(string sideName, float price, string reason) =>
+    "{\"script\":\"" + alert_name + "\",\"event\":\"exit\",\"ticker\":\"" + symbol + "\",\"tf\":\"" + tfCode + "\",\"side\":\"" + sideName + "\",\"price\":" + str.tostring(price, pxFormat) + ",\"reason\":\"" + reason + "\",\"london_day\":\"" + londonDay + "\"}"
+
+f_store(line id) =>
+    array.push(orLines, id)
+    int keep = or_days * 2
+    while array.size(orLines) > keep
+        line.delete(array.shift(orLines))
+
+if lastOrSlot and not placed and not done and not sawTrade and strategy.position_size == 0
+    placed := true
+    if sizeOk
+        float qty = strategy.equity * risk_percent / 100.0 / orSize
+        float tpLong = orHigh + rr * orSize
+        float tpShort = orLow - rr * orSize
+        if qty > 0 and not na(qty)
+            if allow_long
+                strategy.entry("Long", strategy.long, qty=qty, stop=orHigh, oca_name="orb", oca_type=strategy.oca.cancel, comment="BUY", alert_message=f_entry("BUY", orHigh, orLow, tpLong))
+                strategy.exit("Long exit", "Long", stop=orLow, limit=tpLong, comment_loss="sl", comment_profit="tp", alert_message=f_exit("BUY", orLow, "sl"), alert_loss=f_exit("BUY", orLow, "sl"), alert_profit=f_exit("BUY", tpLong, "tp"))
+            if allow_short
+                strategy.entry("Short", strategy.short, qty=qty, stop=orLow, oca_name="orb", oca_type=strategy.oca.cancel, comment="SELL", alert_message=f_entry("SELL", orLow, orHigh, tpShort))
+                strategy.exit("Short exit", "Short", stop=orHigh, limit=tpShort, comment_loss="sl", comment_profit="tp", alert_message=f_exit("SELL", orHigh, "sl"), alert_loss=f_exit("SELL", orHigh, "sl"), alert_profit=f_exit("SELL", tpShort, "tp"))
+        if show_lines
+            dayHiLine := line.new(bar_index + 1, orHigh, bar_index + 1, orHigh, color=color.new(color.teal, 0), width=2)
+            dayLoLine := line.new(bar_index + 1, orLow, bar_index + 1, orLow, color=color.new(color.orange, 0), width=2)
+            f_store(dayHiLine)
+            f_store(dayLoLine)
+    else
+        done := true
+
+if not placed and not done and mins >= orEndMin
+    done := true
+
+if strategy.position_size > 0
+    strategy.cancel("Short")
+    sawTrade := true
+if strategy.position_size < 0
+    strategy.cancel("Long")
+    sawTrade := true
+
+// Cancel only while still flat, from the 11:55 bar onward. The stops are sent
+// on the 08:25 close, so this block does not cancel them on the bar they are created.
+bool lastWindow = mins + barMinutes >= tradeEndMin and mins < tradeEndMin
+if lastWindow and strategy.position_size == 0 and placed and not sawTrade
+    strategy.cancel("Long")
+    strategy.cancel("Short")
+    strategy.cancel_all()
+    done := true
+
+if strategy.position_size == 0 and placed and not sawTrade and mins >= tradeEndMin
+    strategy.cancel("Long")
+    strategy.cancel("Short")
+    strategy.cancel_all()
+    done := true
+
+string timeMsg = "{\"script\":\"" + alert_name + "\",\"event\":\"exit\",\"ticker\":\"" + symbol + "\",\"tf\":\"" + tfCode + "\",\"side\":\"" + (strategy.position_size > 0 ? "BUY" : "SELL") + "\",\"price\":" + str.tostring(close, pxFormat) + ",\"reason\":\"time_exit\",\"london_day\":\"" + londonDay + "\"}"
+bool armTimeExit = strategy.position_size != 0 and mins + barMinutes >= timeExitMin and mins < timeExitMin
+if armTimeExit
+    strategy.close_all(comment="time_exit", alert_message=timeMsg)
+if strategy.position_size != 0 and mins >= timeExitMin
+    strategy.close_all(comment="time_exit", alert_message=timeMsg, immediately=true)
+
+if strategy.closedtrades > knownClosed
+    sawTrade := true
+    done := true
+    knownClosed := strategy.closedtrades
+
+if show_lines and not na(dayHiLine) and mins >= orEndMin and mins <= timeExitMin
+    line.set_x2(dayHiLine, bar_index)
+    line.set_x2(dayLoLine, bar_index)
+
+bgcolor(show_bg and inOr ? color.new(color.blue, 92) : na)
+
+prevYr := yr
+prevMo := mo
+prevDom := dom

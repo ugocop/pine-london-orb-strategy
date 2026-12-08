@@ -1,0 +1,27 @@
+$ python run_reference.py --config config.yaml
+London ORB reference backtest
+Data: data/AUDUSD_M5.csv
+Bars: 143345  2023-01-01 23:05:00+00:00 -> 2024-11-29 21:55:00+00:00
+Duplicate timestamps dropped: 0
+Weekday gaps longer than 30 minutes: 0 (weekend gaps over 30 minutes, not filled and not counted: 99)
+Split: 2024-01-01 00:00:00 UTC (entry time)
+Trades: 320  IS: 163  OOS: 157  London days: 598
+Net R: all -107.366725  IS -69.569104  OOS -37.79762
+Day status: traded=320, no_breakout=0, skipped_range_filter=178, skipped_incomplete_or=100, ambiguous_both_sides=0
+Wrote outputs/trades.csv
+Wrote outputs/days.csv
+Wrote outputs/summary.json
+Wrote outputs/alerts.jsonl
+Wrote outputs/equity.png
+Wrote outputs/drawdown.png
+Wrote outputs/price_trades.png
+Wrote outputs/report.html
+
+$ python -m pytest -q
+............                                                             [100%]
+12 passed in 1.17s
+
+$ python tools/check_pine_static.py
+File: pine/LondonORBStrategy.pine
+Result: PASS
+Checked version, strategy(), brackets, lookahead, offset, orders, alert_message, inputs, and excluded words.
