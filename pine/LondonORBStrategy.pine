@@ -3,7 +3,11 @@ strategy("London ORB Strategy (AUDUSD M5)", overlay=true,
      initial_capital=10000, default_qty_type=strategy.percent_of_equity, default_qty_value=100,
      commission_type=strategy.commission.cash_per_contract, commission_value=0,
      slippage=0, pyramiding=0, process_orders_on_close=false,
-     calc_on_every_tick=false, max_lines_count=500, max_labels_count=500)
+     calc_on_every_tick=false, margin_long=3.33, margin_short=3.33,
+     max_lines_count=500, max_labels_count=500)
+// margin_long and margin_short are percent of position value. 3.33 is about 30:1
+// (100 / 3.33), a retail FX margin for major pairs. The default 100 leaves the
+// risk-percent quantity (tens of thousands of AUD units) unfilled on a 10k account.
 
 // London opening-range breakout.
 // Pine runs at the bar close, so the stop orders are submitted on the last
@@ -157,6 +161,8 @@ if strategy.position_size < 0
     strategy.cancel("Long")
     sawTrade := true
 
+// Cancel only while still flat, from the 11:55 bar onward. The stops are sent
+// on the 08:25 close, so this block does not cancel them on the bar they are created.
 bool lastWindow = mins + barMinutes >= tradeEndMin and mins < tradeEndMin
 if lastWindow and strategy.position_size == 0 and placed and not sawTrade
     strategy.cancel("Long")

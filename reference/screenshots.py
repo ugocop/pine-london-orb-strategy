@@ -50,17 +50,14 @@ def render_thumbnail(summary: dict, path: Path) -> None:
         ("Profit factor", lambda block: _fmt_pf(block["profit_factor"])),
         ("Max drawdown", lambda block: f"{_fmt_num(block['max_drawdown_pct'])}%"),
         ("Final equity", lambda block: _fmt_num(block["final_equity"])),
-        ("Days traded", lambda block: str(block["days_traded"])),
         ("London days", lambda block: str(block["london_days"])),
     ]
     cell = [[label] + [fn(summary[key]) for key in keys] for label, fn in rows]
     fig = plt.figure(figsize=(16, 12), dpi=100)
     fig.patch.set_facecolor("#fafaf9")
-    ax = fig.add_axes([0.06, 0.10, 0.88, 0.72])
-    ax.axis("off")
     fig.text(
         0.5,
-        0.90,
+        0.955,
         "Pine v6 London Opening-Range Breakout",
         ha="center",
         va="center",
@@ -70,17 +67,25 @@ def render_thumbnail(summary: dict, path: Path) -> None:
     )
     fig.text(
         0.5,
-        0.845,
+        0.905,
         "AUDUSD M5  ·  Python reference  ·  fixed IS/OOS split",
         ha="center",
         va="center",
         fontsize=14,
         color="#44403c",
     )
-    table = ax.table(cellText=cell, colLabels=["Metric", *columns], loc="center", cellLoc="center")
+    # The table fills the card from just under the subtitle to just above the disclaimer.
+    ax = fig.add_axes([0.07, 0.12, 0.86, 0.74])
+    ax.axis("off")
+    table = ax.table(
+        cellText=cell,
+        colLabels=["Metric", *columns],
+        loc="center",
+        cellLoc="center",
+        bbox=[0, 0, 1, 1],
+    )
     table.auto_set_font_size(False)
-    table.set_fontsize(16)
-    table.scale(1, 2.15)
+    table.set_fontsize(18)
     for (row, col), item in table.get_celld().items():
         item.set_edgecolor("#e7e5e4")
         if row == 0:

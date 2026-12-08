@@ -148,6 +148,14 @@ def check(text: str) -> list[str]:
         errors.append("martingale is present")
     if re.search(r"\bgrid\b", text, flags=re.IGNORECASE):
         errors.append("grid is present")
+    # 100% margin rejects the risk-percent quantity on a 10k FX account.
+    for name in ("margin_long", "margin_short"):
+        match = re.search(rf"{name}\s*=\s*([0-9]+(?:\.[0-9]+)?)", text)
+        if match is None:
+            errors.append(f"{name} is missing from strategy()")
+            continue
+        if float(match.group(1)) >= 100:
+            errors.append(f"{name}={match.group(1)} leaves the default 100% margin and will reject orders")
     return errors
 
 
@@ -161,7 +169,7 @@ def main() -> int:
     if errors:
         lines.extend(f"- {item}" for item in errors)
     else:
-        lines.append("Checked version, strategy(), brackets, lookahead, offset, orders, alert_message, inputs, and excluded words.")
+        lines.append("Checked version, strategy(), margin below 100, brackets, lookahead, offset, orders, alert_message, inputs, and excluded words.")
     report = "\n".join(lines) + "\n"
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     OUT_PATH.write_text(report, encoding="utf-8")

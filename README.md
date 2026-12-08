@@ -32,7 +32,15 @@ python tools/check_pine_static.py
 
 Optional: `python run_reference.py --config config.yaml --split 2024-06-01` overrides the split date. `python reference/screenshots.py` rebuilds the three portfolio PNGs from a fresh run, `pytest -q`, and the static check.
 
-To load the Pine file: open TradingView, Pine Editor, paste `pine/LondonORBStrategy.pine`, then Add to chart. Tester settings to use: AUDUSD (OANDA:AUDUSD if it is on the chart), 5-minute bars, Bar Magnifier if the account has it. The script header sets commission and slippage to 0. For a run that charges the same costs as the Python reference, set the tester commission to about 0.8 pips of spread and slippage to 0.2 pips. The quantity is `equity * risk_percent / 100 / OR_size`. On a 100% margin symbol that quantity can be rejected; set the strategy property "Margin for long/short positions" to 0 if you want the tester to accept it. That property is not part of the fixed `strategy()` header.
+To load the Pine file: open TradingView, Pine Editor, paste `pine/LondonORBStrategy.pine`, then Add to chart. The script compiles in Pine v6 on TradingView (verified 8 Dec 2026 on OANDA:AUDUSD, 5-minute). Tester settings to use: AUDUSD, 5-minute bars, Bar Magnifier if the account has it. The script header sets commission and slippage to 0. For a run that charges the same costs as the Python reference, set the tester commission to about 0.8 pips of spread and slippage to 0.2 pips.
+
+The quantity is `equity * risk_percent / 100 / OR_size`, in units of the base currency. On a 10,000 account that is often 50,000–150,000 AUD, a notional of roughly 40,000–100,000 at a 0.66 price. Pine's default margin is 100% of position value, so the tester was rejecting every order and showing no trades. The script sets `margin_long` and `margin_short` to 3.33, which is about 30:1 (100 / 3.33), a retail margin used for major FX pairs. That is enough for the ranges in the reference run, including the tightest traded range (1.8 pips, about 5,900 of margin at a 0.66 price). The Python reference does not model margin. Its result stays in R: `equity * (1 + R * risk_percent / 100)`.
+
+Chart and Strategy Tester screenshots from the TradingView check:
+
+![OANDA:AUDUSD 5-minute chart with the London opening range](docs/screenshots/04_tradingview_chart.png)
+
+![Strategy Tester overview](docs/screenshots/05_tradingview_strategy_tester.png)
 
 ## Strategy rules
 
@@ -81,18 +89,18 @@ Every `strategy.entry`, `strategy.exit`, and `strategy.close_all` call passes `a
 | Cancel unfilled orders at 12:00 | `strategy.cancel` and `strategy.cancel_all` on the 11:55 bar | No fill is allowed once London time is `>= 12:00` |
 | Time exit at the 16:30 open | `strategy.close_all` is sent on the prior bar so it fills at the next open | Exit at the open of the first bar at or after 16:30 |
 | One trade per London day | `placed`, `sawTrade`, and `done` reset on the new London day | After a fill the day phase is done |
-| Costs, R, and equity | Header commission and slippage are 0; the tester properties can charge spread and slippage | `reference/engine.py` cost-adjusted R and equity |
+| Costs, R, and equity | Commission and slippage are 0 in the header; `margin_long` and `margin_short` are 3.33 so the quantity can open. The R result is not recomputed in Pine | `reference/engine.py` cost-adjusted R and equity. No margin model |
 | JSON alert text | `alert_message` on entry, on each exit leg (`alert_loss` / `alert_profit`), and on `strategy.close_all` | `reference/alerts.py` |
 
 ## Assumptions and limitations
 
-The Pine script has not been compiled in TradingView in this build. It needs a compile check and a Strategy Tester run in TradingView before it is shown to a client as tested.
+The script compiles in Pine v6 on TradingView (verified 8 Dec 2026). TradingView Strategy Tester results differ from the Python reference because of the data feed, the broker-emulator fills, and the tester date range. Neither set of results is a profit claim.
 
 M5 OHLC cannot tell which side came first when both opening-range edges are crossed in one bar. The Python reference skips that day. Pine's broker emulator can still fill one of the stop orders.
 
 A bar that touches the stop and the target counts as a stop in the Python reference. Fixed spread and slippage are charged on entry and on exit. Sizing in the reference is in R against current equity, not in broker lots. There is no swap. There is no optimisation and no second parameter set after the out-of-sample window.
 
-Pine submits orders on the bar close, so a same-bar path can differ from the reference even when the levels match. The two results are not expected to match cent for cent. They are meant to agree on the day, the side, the entry level, the stop, the target, and the exit reason when the fill model allows it. The Python numbers below are not TradingView Strategy Tester numbers.
+Pine submits the stop orders on the close of the last opening-range bar (08:25), so they are active from 08:30. Unfilled orders are cancelled only while the strategy is flat, from the 11:55 bar onward. The OCA group and `strategy.cancel` drop the other side after one fill. A same-bar path can still differ from the reference. The two runs are meant to agree on the day, the side, the entry level, the stop, the target, and the exit reason when the fill model allows it.
 
 ## In-sample vs out-of-sample
 
